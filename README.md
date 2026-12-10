@@ -1,78 +1,111 @@
 # OBSERVA
 
-**OBSERVA is an offline-first AI vision assistant for blind and low-vision users.**
+OBSERVA is an offline AI vision assistant for blind and low-vision users, built as a native Android app. Most AI vision apps assume the user can aim a camera at the thing that matters, and for a blind person that is the hard part. OBSERVA reverses the assumption: a small object-detection model runs continuously on the phone, warns the user about hazards around them, and then helps them orient toward what is there.
 
-Existing AI vision apps assume the user can already aim a camera at what matters. For a blind user, that *is* the problem. OBSERVA reverses the assumption: a lightweight, always-on, on-device model gives **continuous ambient awareness** of the surroundings first, then helps the user orient toward what's there.
+Everything safety-critical runs on the device. In practice the app lets a user:
 
-## Promises
+- hear and feel warnings about people, vehicles, and large obstacles, with the direction they are in
+- have signs and printed text read aloud
+- hold a two-way spoken conversation across languages
+- get heading and distance guidance to a saved destination
+- control every feature by voice, TalkBack actions, or screen gestures, without looking at the phone
 
-- **Offline-first** — the safety-critical core runs entirely on-device and works in airplane mode. Cloud is an optional enhancement, never a requirement.
-- **Privacy-first** — camera imagery is processed locally and does not leave the device for any core function.
-- **Accessibility-first & safety-first** — designed for non-visual use, built to never be confidently wrong about hazards.
+The demo build ships with no `INTERNET` permission, so camera images cannot leave the device. The whole app works in airplane mode.
 
-Android-native, low-latency, battery-conscious, on-device inference (ExecuTorch).
+![OBSERVA: an always-on camera loop feeds a YOLOv8n model on the phone's NPU, a hazard engine, and an output router that speaks, plays spatial audio, vibrates, and updates TalkBack and braille. OCR, live translation, orientation and voice control also run offline](docs/assets/overview.png)
 
-## Current status (v3.1.0 — NPU-accelerated, voice control everywhere)
+## How it works
 
-**Working today, verified on a Galaxy S25 Ultra (Snapdragon 8 Elite) in Airplane Mode:**
-- **Real on-device ML object detection on the Hexagon NPU** — YOLOv8n (COCO-80) exported to **ExecuTorch** (320×320), running on the **Qualcomm Hexagon NPU (HTP v79)** at **~2–3 ms** (`forward backends=[QnnBackend]`, `QNN/NPU ACTIVE`) — ~10–15× faster than the XNNPACK CPU path, which stays as the automatic fallback. Bundled as `assets/models/observa_detector.pte` and run locally; person/vehicle/large-obstacle detections drive the hazard engine. (Brightness heuristic remains only as a no-model fallback.)
-- **Voice control of every feature + real-time voice-to-voice translation (v3.1.0)** — Volume-up ×3 (or the Voice Commands button) opens voice control; you can start/stop navigation, start/stop translation, read signs, download a map, and download any of ~45 languages by voice. `LiveVoiceTranslator` does listen → on-device ML Kit translate → speak-in-target-language, fully offline once the language pack is installed. **Download Map** can pull the named places around you from OpenStreetMap (provisioning build only) and use them offline as navigation destinations. Navigation now also emits **turn/arrival haptics**. Honest throughout about missing packs/voices.
-- Always-on CameraX loop (~25–32 FPS) + **hazard engine** (cooldown, scene memory, no spam).
-- **Unified output**: TTS speech, **directional audio cues** (stereo-panned), **directional haptics**, and a **Braille/TalkBack live-region** status — one router, priority `HAZARD > NAVIGATION > OCR > MODE > INFO` (hazards interrupt; cues survive mute).
-- **Native accessibility operating layer**: stable **Current status / Last alert / Available actions** accessible nodes plus TalkBack/braille **custom actions** (start/pause awareness, open voice commands, repeat, OCR, scene question, translation, orientation, silence, debug) — the app is fully operable without visual buttons, with `stateDescription` semantics and no braille flooding.
-- **Two-layer blind-first input**: native accessibility actions are the guaranteed path (**Layer A**); raw screen gestures (**Layer B** — triple-tap voice, swipe-up translation, swipe-down navigation, double-tap repeat, long-press push-to-talk) are wired **only when TalkBack is off**, since a screen reader owns one-finger gestures. Pure, unit-tested `input/BlindGestureController`; when TalkBack is on the app says "Gestures available through TalkBack actions." Hazards always interrupt.
-- **Visible mode UI**: high-contrast, TalkBack-labeled buttons (no icon-only) — **Awareness · Navigate · Download Map · Translate · Download Languages · Voice Commands · Read Signs · Repeat Alert** — plus **Map Download** and **Language Download / Translate** screens, a **Navigation** card (live bearing guidance + offline map-pack status), and a collapsible **Debug Status** card. Detection keeps running across screens. See [`docs/implementation/OFFLINE_MAPS.md`](docs/implementation/OFFLINE_MAPS.md).
-- **Real offline translation (ML Kit) + downloads**: **Download Languages** downloads Spanish/English models once (in the `provisioning` build, which has INTERNET) and then translates **fully offline** (in the default `demoOffline` build, which has **no INTERNET**). **Download Map** installs an offline demo waypoint pack with no network. Two flavors keep the privacy proof: `demoOffline` (no INTERNET) vs `provisioning` (`-setup`, INTERNET for one-time downloads). Never cloud, never fabricated. See [`docs/implementation/OFFLINE_TRANSLATION.md`](docs/implementation/OFFLINE_TRANSLATION.md).
-- **On-demand OCR** (ML Kit bundled Latin model, fully offline) — "Read Text" reads signs aloud.
-- **Offline voice commands** (on-device recognizer): observing on/off, describe scene, what is ahead, read text, braille on/off/status, navigate to, stop navigation, where am I, repeat, mute/unmute, help.
-- **Foreground service** with a persistent honest notification ("running offline") + accessible Stop/Mute/Repeat, and an **adaptive battery/thermal duty cycle**.
-- **Offline guidance-first navigation**: clock-face, heading-relative guidance (real compass) to saved destinations, with honest GPS/compass uncertainty.
-- **GPS Orientation Lite**: real device-GPS + real compass heading/bearing/distance guidance in a six-way vocabulary ("Destination ahead-left, 40 meters. Turn slightly left.") with honest confidence (good / weak GPS / compass unstable), via `LocationManager` (no Play Services, no INTERNET). Built as `navigation/` modules (LocationProvider, CompassProvider, BearingCalculator, DestinationStore, OrientationGuidanceEngine, NavigationSafetyArbiter, OrientationController). Surfaced as TalkBack/braille actions (Start/Repeat/Stop orientation); hazards always interrupt. Not turn-by-turn maps. See [`docs/implementation/GPS_ORIENTATION.md`](docs/implementation/GPS_ORIENTATION.md).
-- **Offline Translation Mode (honest readiness + real pipeline scaffold)**: a real readiness gate (offline language pack + local speech + local engine) over an honest turn pipeline (`LocalSpeechRecognizer → LanguageIdentifier → LocalTranslator → TranslationTurnManager → TranslationSpeechOutput`) that never fakes a translation and never uses the network — reports "ready offline" / "language pack missing" / "speech unavailable" / "engine not installed". Engine/pack assets deferred to a provisioning flavor. See [`docs/implementation/OFFLINE_TRANSLATION.md`](docs/implementation/OFFLINE_TRANSLATION.md).
-- **No `INTERNET` permission** — the app physically cannot use the network (verified `aapt2`/`dumpsys`).
+| Stage | What it does |
+|---|---|
+| **Camera loop** | CameraX delivers frames continuously at about 25 to 32 frames per second. |
+| **Detector** | YOLOv8n (COCO, 80 classes, 320×320 input), exported to ExecuTorch, runs on the Qualcomm Hexagon NPU. If the NPU is unavailable, the app falls back to a CPU build of the same model automatically. |
+| **Hazard engine** | Turns detections of people, vehicles, and large obstacles into hazards, with cooldowns and scene memory so the user is not flooded with repeats. |
+| **Output router** | One router for every output, with a fixed priority: `HAZARD > NAVIGATION > OCR > MODE > INFO`. A hazard interrupts anything else. |
+| **Outputs** | Speech, stereo-panned audio cues, directional vibration patterns, and a concise status line for TalkBack and braille users. |
 
-**Honestly NOT done (no faking):**
-- **QNN/NPU acceleration — ACTIVE on device (2026-06-29).** The YOLOv8n detector runs on the **Hexagon NPU (HTP v79)** of the retail Galaxy S25 Ultra at **~2–3 ms** (`forward backends=[QnnBackend]`, `QNN/NPU ACTIVE`) — ~10–15× faster than the XNNPACK CPU path. The enabler was a single manifest line, `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`, granting the app access to the vendor cDSP FastRPC client on Android 12+ (the earlier `skel 4000` failure was this access rule, not a signing block). `LOADED_QNN` is set only after a real QNN warm-up `forward` succeeds; **XNNPACK CPU remains the automatic fallback** on devices without the library (`required="false"`). No INTERNET. See [`docs/implementation/MODEL_RUNTIME.md`](docs/implementation/MODEL_RUNTIME.md) and [`docs/implementation/NPU_DEBUG_REPORT.md`](docs/implementation/NPU_DEBUG_REPORT.md).
-- **Doors / stairs / curbs / crosswalks** — not in COCO-80; would need a model trained for them.
-- **Turn-by-turn street routing** — navigation gives real GPS + compass **orientation/bearing** guidance and offline named-place destinations, not rendered map tiles or street-by-street routes.
-- **Physical Braille display** verified (app-level live-region exposed; no hardware tested) and a full **human sensory pass**.
+Architecture notes: [`wiki/architecture/system-overview.md`](wiki/architecture/system-overview.md) · [`wiki/architecture/two-tier-inference.md`](wiki/architecture/two-tier-inference.md) · [`docs/implementation/MODEL_RUNTIME.md`](docs/implementation/MODEL_RUNTIME.md)
 
-> Earlier "not done" items now shipped: real ML Kit offline translation (incl. voice-to-voice), real device-GPS navigation, and Hexagon-NPU acceleration are all working and device-verified — see the log for the v2.5.0 → v3.1.0 history.
+## What works today
 
-Demo: [`docs/FINAL_DEMO.md`](docs/FINAL_DEMO.md) · Limitations: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) · Privacy: [`docs/PRIVACY_MODEL.md`](docs/PRIVACY_MODEL.md) · Performance: [`docs/PERFORMANCE_METRICS.md`](docs/PERFORMANCE_METRICS.md) · Accessibility: [`docs/ACCESSIBILITY_VALIDATION.md`](docs/ACCESSIBILITY_VALIDATION.md), [`docs/demo/ACCESSIBILITY_DEMO.md`](docs/demo/ACCESSIBILITY_DEMO.md) · Release notes: [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md).
+Version 3.1.0, verified on a Galaxy S25 Ultra (Snapdragon 8 Elite) in airplane mode.
 
-## The wiki is the project memory
+| Capability | Detail |
+|---|---|
+| **Hazard detection on the NPU** | About 2 to 3 ms per inference on the Hexagon NPU (HTP v79), roughly 10 to 15 times faster than the CPU path. |
+| **Read signs** | On-demand OCR with ML Kit's bundled model. |
+| **Live translation** | Listen, translate on the device, and speak in the target language. Over 40 languages, each downloaded once and then available offline. |
+| **Orientation** | Real GPS and compass guidance to a destination, such as "Destination ahead-left, 40 meters. Turn slightly left", with honest confidence when GPS or compass is weak. |
+| **Voice control** | Offline voice commands for every feature. |
+| **Accessible by design** | Buttons are TalkBack-labeled, and the main actions are exposed as TalkBack custom actions. Screen gestures are enabled only when TalkBack is off, because a screen reader owns one-finger gestures. |
+| **Runs in the background** | A foreground service with a persistent notification and a duty cycle that adapts to battery and temperature. |
 
-All project knowledge — vision, architecture, features, decisions (ADRs), roadmap, demo plan, and a running log — lives in [`wiki/`](wiki/README.md). It is the single source of truth.
+Details: [`docs/implementation/OFFLINE_TRANSLATION.md`](docs/implementation/OFFLINE_TRANSLATION.md) · [`docs/implementation/GPS_ORIENTATION.md`](docs/implementation/GPS_ORIENTATION.md) · [`docs/implementation/OFFLINE_MAPS.md`](docs/implementation/OFFLINE_MAPS.md) · [`docs/ACCESSIBILITY_VALIDATION.md`](docs/ACCESSIBILITY_VALIDATION.md)
 
-- Start at [`wiki/README.md`](wiki/README.md) and [`wiki/index.md`](wiki/index.md).
-- Architecture: [`wiki/architecture/system-overview.md`](wiki/architecture/system-overview.md), [`wiki/architecture/two-tier-inference.md`](wiki/architecture/two-tier-inference.md).
+## Privacy by construction
 
-## Team Operating System
+The app is built in two flavors that share one application ID:
 
-The project wiki contains requirements, roles, validation gates, development loops, demo plan, and GitHub workflow. **Team members should start there before changing code.**
+| Flavor | `INTERNET` permission | Purpose |
+|---|---|---|
+| `demoOffline` | **None** | The everyday build. It has no network capability at all. |
+| `provisioning` | Yes | A one-time setup build used only to download language packs and area maps, which the offline build then uses. |
 
-The team wiki pages live in [`docs/wiki-ready/`](docs/wiki-ready/) (formatted for the GitHub Wiki). Start with [`docs/wiki-ready/Home.md`](docs/wiki-ready/Home.md). See that folder's README for how to publish them to the GitHub Wiki. Safe pushes are governed by the [`git-auto-push`](.claude/skills/git-auto-push/SKILL.md) skill.
-
-## Get the APK (judges)
-
-Pre-built debug APKs are attached to the [latest GitHub release](https://github.com/jose2505207-eng/observa/releases/latest). Two flavors:
-
-- **`app-demoOffline-debug.apk`** — the default demo build with **no `INTERNET` permission** (the privacy proof). Use this for the airplane-mode walkthrough.
-- **`app-provisioning-debug.apk`** — same app with one-time `INTERNET` only, used to download language packs / area maps; the data then works offline in the demoOffline build (same `applicationId`).
+You can check it yourself:
 
 ```sh
 adb install -r app-demoOffline-debug.apk
-adb shell dumpsys package com.observa.app | grep -i INTERNET   # → nothing (no network capability)
+adb shell dumpsys package com.observa.app | grep -i INTERNET   # prints nothing
 ```
+
+More in [`docs/PRIVACY_MODEL.md`](docs/PRIVACY_MODEL.md).
+
+## Getting the NPU to work
+
+Running a model on the Hexagon NPU of a retail phone was the hardest part of the project. Earlier attempts could not reach the NPU until one manifest line granted the app access to the vendor's DSP client library:
+
+```xml
+<uses-native-library android:name="libcdsprpc.so" android:required="false"/>
+```
+
+The app reports the NPU as active only after a real warm-up inference succeeds on the QNN backend. Otherwise it says it is running on the CPU. The full investigation is written up in [`docs/implementation/NPU_DEBUG_REPORT.md`](docs/implementation/NPU_DEBUG_REPORT.md).
+
+## What it does not do yet
+
+- **Doors, stairs, curbs, and crosswalks.** These are not COCO classes and would need a purpose-trained model.
+- **Turn-by-turn street routing.** Navigation gives bearing and distance to a destination, not street-by-street routes or map tiles.
+- **Physical braille display.** The app exposes braille-ready status through TalkBack, but no hardware display has been tested.
+- **Full human sensory pass.** Audio panning, haptic patterns, and voice recognition in noise still need structured testing with users.
+- **Battery, thermal, and memory profiling.** The adaptive duty cycle is unit-tested but not yet measured on a device under sustained load.
+
+See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
+
+## Get the APK
+
+Pre-built debug APKs for both flavors are attached to the [latest GitHub release](https://github.com/jose2505207-eng/observa/releases/latest). Use `app-demoOffline-debug.apk` for the airplane-mode walkthrough in [`docs/FINAL_DEMO.md`](docs/FINAL_DEMO.md).
 
 ## Build from source
 
 ```sh
-./gradlew assembleDemoOfflineDebug    # the no-INTERNET demo APK
-./gradlew assembleProvisioningDebug   # the one-time-setup APK (downloads)
-./gradlew test                        # JVM unit tests (190 green)
-./gradlew connectedAndroidTest        # instrumented tests (needs a device)
+./gradlew assembleDemoOfflineDebug    # the no-INTERNET APK
+./gradlew assembleProvisioningDebug   # the one-time setup APK
+./gradlew test                        # 190 JVM unit tests
+./gradlew connectedAndroidTest        # instrumented tests, needs a device
 ```
 
-Requires the Android SDK (set `sdk.dir` in `local.properties`) and a camera-equipped device/emulator. More in [`wiki/engineering/build-and-run.md`](wiki/engineering/build-and-run.md).
+Requires the Android SDK (set `sdk.dir` in `local.properties`) and a device or emulator with a camera. NPU acceleration needs a Snapdragon 8 Elite device; other arm64 devices use the CPU model. More in [`wiki/engineering/build-and-run.md`](wiki/engineering/build-and-run.md).
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| App | Kotlin, Jetpack Compose, CameraX |
+| On-device inference | ExecuTorch, Qualcomm QNN (Hexagon NPU), XNNPACK (CPU fallback) |
+| Model | YOLOv8n, exported with `scripts/export_detector.py` |
+| OCR and translation | ML Kit on-device models |
+| Speech and input | Android text-to-speech, on-device speech recognition, TalkBack |
+| Location | Device GPS and compass through `LocationManager`, with no Play Services |
+
+## Project memory
+
+All project knowledge (vision, architecture, decisions, roadmap, and a running log) lives in [`wiki/`](wiki/README.md), which is the single source of truth. Start at [`wiki/index.md`](wiki/index.md). Team onboarding pages are in [`docs/wiki-ready/`](docs/wiki-ready/Home.md), and release history is in [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md).
