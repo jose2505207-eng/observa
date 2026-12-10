@@ -4,6 +4,18 @@ Newest entries first. Append an entry whenever you make a meaningful change to t
 
 ---
 
+## 2026-12-10 — README restructured for first-time readers
+
+Docs only; code unchanged.
+
+- **README rewritten** into short, scannable sections: what OBSERVA is, how the pipeline works, what
+  works today, privacy model, the NPU enablement, what is not done yet, APK, build, tech stack.
+  Capabilities and limitations carried over from the v3.1.0 README; nothing new is claimed.
+- **Added `docs/assets/overview.png`**, an overview diagram shown at the top of the README.
+- Translation language count stated as "over 40" (`LanguageCatalog` maps 41 distinct language codes).
+
+---
+
 ## 2026-06-28 — judge-readiness doc audit + APK published
 
 Final pre-judging audit. Code unchanged; brought the judge-facing docs in line with the shipped
